@@ -118,6 +118,34 @@ enum VPNProxyProbe {
             probe.start()
         }
     }
+
+    /// Runs a small batch of probes concurrently without Swift TaskGroup (avoids a
+    /// libswift_Concurrency TaskGroup::offer crash on macOS 27 when built with -target macos13.0).
+    static func testBatch(nodes: [ProxyNode], timeout: TimeInterval = 8) async -> [(String, Int?)] {
+        guard !nodes.isEmpty else { return [] }
+        return await withCheckedContinuation { continuation in
+            let lock = DispatchQueue(label: "cn.org.wlsash.wlsaplus.proxy-probe-batch")
+            var collected = [(String, Int?)]()
+            collected.reserveCapacity(nodes.count)
+            let group = DispatchGroup()
+            for node in nodes {
+                group.enter()
+                let probe = HTTPProxyProbe(node: node, timeout: timeout) { result in
+                    lock.async {
+                        switch result {
+                        case .success(let ms): collected.append((node.id, Int(ms)))
+                        case .failure: collected.append((node.id, nil))
+                        }
+                        group.leave()
+                    }
+                }
+                probe.start()
+            }
+            group.notify(queue: lock) {
+                continuation.resume(returning: collected)
+            }
+        }
+    }
 }
 
 private final class HTTPProxyProbe {

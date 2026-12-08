@@ -91,7 +91,7 @@ final class ProxyConnection {
                                           destinationPort: port, udp: udp, cipher: method)
         case "vless":
             return try VLESSSession(uuid: node.uuid ?? "", destinationHost: host,
-                                    destinationPort: port, udp: udp)
+                                    destinationPort: port, udp: udp, flow: node.flow)
         case "trojan":
             return try TrojanSession(password: node.password ?? "", destinationHost: host,
                                      destinationPort: port, udp: udp)
@@ -168,6 +168,7 @@ final class ProxyConnection {
         guard let session else { return }
         do {
             for chunk in try session.decode(data) { onData?(chunk) }
+            if session.consumeDirectReadRequest() { transport?.enableDirectRead() }
             if session.remoteEnded { closeOnQueue() }
         } catch { fail(error) }
     }

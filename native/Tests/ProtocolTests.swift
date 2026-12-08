@@ -405,7 +405,24 @@ enum ProtocolTests {
         node.cipher = "aes-128-gcm"
         try fails("VLESS encryption other than none") { try node.validate() }
         node.cipher = nil; node.flow = "xtls-rprx-vision"
-        try fails("VLESS vision flow not yet supported") { try node.validate() }
+        try node.validate()
+        node.flow = "xtls-rprx-direct"
+        try fails("VLESS unsupported flow") { try node.validate() }
+        node.flow = "xtls-rprx-vision"
+        node.network = "tcp"
+        node.serverName = "example.com"
+        node.realityPublicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE"
+        node.realityShortId = "0123456789abcdef"
+        try node.validate()
+        let realityPlan = try TransportPlan.make(for: node, datagramSocket: false)
+        try check(realityPlan == TransportPlan(dial: .tcp,
+                                               security: .reality(serverName: "example.com",
+                                                                  publicKey: try node.decodedRealityPublicKey(),
+                                                                  shortId: try node.decodedRealityShortId()),
+                                               framing: .raw), "VLESS REALITY plan")
+        node.realityPublicKey = "too-short"
+        try fails("VLESS invalid REALITY public key") { try node.validate() }
+        node.realityPublicKey = nil; node.realityShortId = nil
         node.flow = nil; node.uuid = "bad"
         try fails("VLESS invalid UUID in node") { try node.validate() }
         node.uuid = user; node.network = "grpc"

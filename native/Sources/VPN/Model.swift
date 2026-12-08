@@ -34,24 +34,73 @@ public struct ProxyNode: Codable, Hashable, Identifiable, Sendable {
     public var wsPath: String?
     public var wsHost: String?
     public var udp: Bool?
-    /// VLESS flow control (e.g. xtls-rprx-vision); only the plain flow is supported today.
+    /// VLESS flow control (e.g. xtls-rprx-vision).
     public var flow: String?
+    /// REALITY server X25519 public key (base64url or standard base64, 32 bytes decoded).
+    public var realityPublicKey: String?
+    /// REALITY shortId (hex string, up to 16 hex characters / 8 bytes).
+    public var realityShortId: String?
+    /// Optional TLS client fingerprint label from Clash subscriptions (e.g. chrome).
+    public var clientFingerprint: String?
 
     public init(id: String, name: String, type: String, server: String, port: UInt16,
                 cipher: String? = nil, password: String? = nil, uuid: String? = nil,
                 alterId: Int? = nil, tls: Bool? = nil, serverName: String? = nil,
                 skipCertVerify: Bool? = nil, network: String? = nil,
-                wsPath: String? = nil, wsHost: String? = nil, udp: Bool? = nil, flow: String? = nil) {
+                wsPath: String? = nil, wsHost: String? = nil, udp: Bool? = nil, flow: String? = nil,
+                realityPublicKey: String? = nil, realityShortId: String? = nil,
+                clientFingerprint: String? = nil) {
         self.id = id; self.name = name; self.type = type; self.server = server; self.port = port
         self.cipher = cipher; self.password = password; self.uuid = uuid; self.alterId = alterId
         self.tls = tls; self.serverName = serverName; self.skipCertVerify = skipCertVerify
         self.network = network; self.wsPath = wsPath; self.wsHost = wsHost; self.udp = udp
         self.flow = flow
+        self.realityPublicKey = realityPublicKey
+        self.realityShortId = realityShortId
+        self.clientFingerprint = clientFingerprint
     }
 
     /// Trojan defaults to TLS, so subscriptions often leave `tls` unset for it; an explicit
     /// `tls: false` selects plaintext for servers behind a TLS-terminating proxy or on loopback.
-    var usesTLS: Bool { tls ?? (type.lowercased() == "trojan") }
+    var usesTLS: Bool { tls ?? (type.lowercased() == "trojan" || isReality) }
+
+    var isReality: Bool {
+        !(realityPublicKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    func decodedRealityPublicKey() throws -> Data {
+        guard let raw = realityPublicKey?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            throw ProxyError.configuration("REALITY requires a public-key")
+        }
+        var b64 = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let rem = b64.count % 4
+        if rem != 0 { b64 += String(repeating: "=", count: 4 - rem) }
+        guard let data = Data(base64Encoded: b64), data.count == 32 else {
+            throw ProxyError.configuration("REALITY public-key must decode to 32 bytes")
+        }
+        return data
+    }
+
+    func decodedRealityShortId() throws -> Data {
+        guard let raw = realityShortId?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return Data()
+        }
+        guard raw.count <= 16, raw.count % 2 == 0 else {
+            throw ProxyError.configuration("REALITY short-id must be an even-length hex string of at most 16 characters")
+        }
+        var out = Data()
+        out.reserveCapacity(raw.count / 2)
+        var idx = raw.startIndex
+        while idx < raw.endIndex {
+            let next = raw.index(idx, offsetBy: 2)
+            guard let byte = UInt8(raw[idx..<next], radix: 16) else {
+                throw ProxyError.configuration("REALITY short-id contains non-hex characters")
+            }
+            out.append(byte)
+            idx = next
+        }
+        return out
+    }
 
     public func validate() throws {
         guard !server.isEmpty, !server.contains(where: { $0.isWhitespace || $0.isNewline }),
@@ -86,8 +135,17 @@ public struct ProxyNode: Codable, Hashable, Identifiable, Sendable {
             guard (cipher ?? "none").lowercased() == "none" || cipher == "" else {
                 throw ProxyError.unsupported("VLESS encryption must be none; use TLS for transport security")
             }
-            guard (flow ?? "").isEmpty else {
-                throw ProxyError.unsupported("VLESS flow control (e.g. xtls-rprx-vision) is not supported")
+            let flowLower = (flow ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard flowLower.isEmpty || flowLower == "xtls-rprx-vision" else {
+                throw ProxyError.unsupported("VLESS flow '\(flowLower)' is not supported")
+            }
+            if isReality {
+                _ = try decodedRealityPublicKey()
+                _ = try decodedRealityShortId()
+                let sni = (serverName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !sni.isEmpty else {
+                    throw ProxyError.configuration("REALITY requires a servername (SNI)")
+                }
             }
             guard ["tcp", "ws"].contains((network ?? "tcp").lowercased()) else {
                 throw ProxyError.unsupported("VLESS requires TCP or WebSocket transport")

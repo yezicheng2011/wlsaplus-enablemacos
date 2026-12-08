@@ -14,6 +14,7 @@ struct SubscriptionImporter {
             throw AppError("Subscription must contain a proxies node list.")
         }
         var result: [[String: Any]] = [], block: [(Int, String)] = []
+        var listIndent: Int?
         func finish() throws {
             if block.isEmpty { return }
             var index = 0
@@ -24,9 +25,10 @@ struct SubscriptionImporter {
             let stripped = raw.trimmingCharacters(in: .whitespaces)
             if stripped.isEmpty || stripped.hasPrefix("#") { continue }
             let indent = raw.prefix(while: { $0 == " " }).count
-            if indent == 0 { break }
+            if indent == 0 && !(stripped.hasPrefix("- ") && (listIndent == nil || listIndent == 0)) { break }
             guard !raw.contains("\t") else { throw AppError("Tabs are not supported in subscription indentation.") }
-            if stripped.hasPrefix("- ") {
+            if stripped.hasPrefix("- ") && (listIndent == nil || indent == listIndent) {
+                listIndent = indent
                 try finish()
                 let item = String(stripped.dropFirst(2))
                 if item.hasPrefix("{") {
@@ -52,7 +54,18 @@ struct SubscriptionImporter {
             let remaining = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
             guard !key.isEmpty, map[key] == nil else { throw AppError("Duplicate or empty node property.") }
             index += 1
-            if remaining.isEmpty, index < lines.count, lines[index].0 > indent {
+            if remaining.isEmpty, index < lines.count, lines[index].0 >= indent, lines[index].1.hasPrefix("- ") {
+                let seqIndent = lines[index].0
+                var items: [Any] = []
+                while index < lines.count && lines[index].0 == seqIndent && lines[index].1.hasPrefix("- ") {
+                    let elem = String(lines[index].1.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                    var reader = FlowReader(elem)
+                    items.append(try reader.value())
+                    try reader.finish()
+                    index += 1
+                }
+                map[key] = items
+            } else if remaining.isEmpty, index < lines.count, lines[index].0 > indent {
                 map[key] = try parseBlock(lines, index: &index, indent: lines[index].0)
             } else {
                 var reader = FlowReader(remaining)
@@ -85,6 +98,11 @@ struct SubscriptionImporter {
             }
             if let path = ws["path"] { normalized["wsPath"] = path }
             if let host = headers["Host"] ?? headers["host"] { normalized["wsHost"] = host }
+            if let reality = p["reality-opts"] as? [String: Any] {
+                if let pk = reality["public-key"] { normalized["realityPublicKey"] = String(describing: pk) }
+                if let sid = reality["short-id"] { normalized["realityShortId"] = String(describing: sid) }
+            }
+            if let fp = p["client-fingerprint"] { normalized["clientFingerprint"] = String(describing: fp) }
             if p["plugin"] != nil { throw AppError("This subscription requires a plugin that has not been implemented.") }
             result.append(normalized)
         }

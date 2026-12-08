@@ -28,12 +28,23 @@ protocol ProxySession: AnyObject {
     func transportEnded() throws
     /// True once the server ended the stream in-band.
     var remoteEnded: Bool { get }
+    /// Returns true once when a protocol (e.g. VLESS Vision) directs the transport
+    /// to switch its read side to raw direct pass-through.
+    func consumeDirectReadRequest() -> Bool
+}
+
+extension ProxySession {
+    func consumeDirectReadRequest() -> Bool { false }
 }
 
 /// Dial, security and framing layers for one node, derived without touching the network.
 struct TransportPlan: Equatable {
     enum Dial: Equatable { case tcp, udp }
-    enum Security: Equatable { case none, systemTLS(serverName: String, insecure: Bool) }
+    enum Security: Equatable {
+        case none
+        case systemTLS(serverName: String, insecure: Bool)
+        case reality(serverName: String, publicKey: Data, shortId: Data)
+    }
     enum Framing: Equatable { case raw, webSocket(path: String, host: String) }
 
     var dial: Dial
@@ -46,7 +57,15 @@ struct TransportPlan: Equatable {
     static func make(for node: ProxyNode, datagramSocket: Bool) throws -> TransportPlan {
         if datagramSocket { return TransportPlan(dial: .udp, security: .none, framing: .raw) }
         var security = Security.none
-        if node.usesTLS {
+        if node.isReality {
+            let name = node.serverName?.isEmpty == false ? node.serverName! : node.server
+            guard !name.isEmpty, name.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else {
+                throw ProxyError.configuration("Invalid REALITY server name")
+            }
+            security = .reality(serverName: name,
+                                publicKey: try node.decodedRealityPublicKey(),
+                                shortId: try node.decodedRealityShortId())
+        } else if node.usesTLS {
             let name = node.serverName?.isEmpty == false ? node.serverName! : node.server
             guard !name.isEmpty, name.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else {
                 throw ProxyError.configuration("Invalid TLS server name")

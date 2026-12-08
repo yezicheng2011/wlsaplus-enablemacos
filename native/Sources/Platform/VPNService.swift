@@ -230,17 +230,7 @@ import Darwin
         // Four concurrent authenticated proxy HTTP probes keep tests bounded.
         for offset in stride(from: 0, to: snapshot.count, by: 4) {
             let batch = Array(snapshot[offset..<min(offset + 4, snapshot.count)])
-            let values = await withTaskGroup(of: (String, Int?).self) { group in
-                for node in batch {
-                    group.addTask {
-                        do { return (node.id, Int(try await VPNProxyProbe.test(node: node, timeout: 8))) }
-                        catch { return (node.id, nil) }
-                    }
-                }
-                var collected = [(String, Int?)]()
-                for await item in group { collected.append(item) }
-                return collected
-            }
+            let values = await VPNProxyProbe.testBatch(nodes: batch, timeout: 8)
             for (id, ms) in values {
                 if let ms { measurements[id] = ms; results.append(["nodeId": id, "ms": ms]) }
                 else { measurements.removeValue(forKey: id); results.append(["nodeId": id, "ms": NSNull()]) }

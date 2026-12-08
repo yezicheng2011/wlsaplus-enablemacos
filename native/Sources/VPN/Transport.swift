@@ -14,7 +14,12 @@ protocol ByteTransport: AnyObject {
     func send(_ data: Data)
     func finishWriting()
     func setReadEnabled(_ enabled: Bool)
+    func enableDirectRead()
     func close()
+}
+
+extension ByteTransport {
+    func enableDirectRead() {}
 }
 
 /// Ordered A/AAAA lookup used by every outbound proxy dial. IPv4 is tried before
@@ -282,13 +287,18 @@ final class NetworkByteTransport: ByteTransport {
 enum TransportStack {
     static func make(node: ProxyNode, plan: TransportPlan, queue: DispatchQueue) throws -> ByteTransport {
         // 6s per resolved address, up to 4 addresses, fits inside the outer 28s deadline.
-        let dialed = try NetworkByteTransport(server: node.server, port: node.port, plan: plan,
-                                              queue: queue, perAttemptSeconds: 6)
+        var transport: ByteTransport = try NetworkByteTransport(server: node.server, port: node.port, plan: plan,
+                                                                queue: queue, perAttemptSeconds: 6)
+        if case .reality(let serverName, let publicKey, let shortId) = plan.security {
+            transport = try RealityByteTransport(base: transport, serverName: serverName,
+                                                 publicKey: publicKey, shortId: shortId,
+                                                 queue: queue, handshakeSeconds: 12)
+        }
         switch plan.framing {
-        case .raw: return dialed
+        case .raw: return transport
         case .webSocket(let path, let host):
-            // Upgrade budget sits inside the outer 28s dial window after TCP is ready.
-            return try WebSocketByteTransport(base: dialed, path: path, host: host, queue: queue,
+            // Upgrade budget sits inside the outer 28s dial window after TCP/TLS is ready.
+            return try WebSocketByteTransport(base: transport, path: path, host: host, queue: queue,
                                               upgradeSeconds: 12)
         }
     }
