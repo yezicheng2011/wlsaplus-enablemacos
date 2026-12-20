@@ -80,4 +80,18 @@ test('release app is signed with the pinned identity, the pkg is not, and update
   assert.match(release, /--file "arm64=release-assets\/WLSAPlus-\$WLSAPLUS_VERSION-mac-arm64\.zip"/);
   assert.match(release, /--file "universal=release-assets\/WLSAPlus-\$WLSAPLUS_VERSION-macOS-universal\.zip"/);
   assert.equal(release.includes('update-manifest') && release.includes('.pkg" \\'), false);
+  assert.match(build, /\/usr\/bin\/xattr -cr "\$app"/);
+  assert.match(build, /\/usr\/bin\/xattr -cr "\$pkg_root\/WLSAPlus\.app"/);
+  assert.match(release, /\/usr\/bin\/xattr -cr "\$stage\/WLSAPlus\.app"/);
+});
+
+test('homework views render as tables on home, progress, and the assistant', () => {
+  const app = read('Resources/app.js');
+  const assistant = read('Resources/assistant.js');
+  assert.match(app, /function assignmentTable\(/);
+  assert.match(app, /<th>Assignment<\/th><th>Course<\/th><th>Due<\/th><th>Score<\/th>/);
+  assert.match(app, /assignmentTable\(nextDue,\{compact:true\}\)/);
+  assert.match(app, /function assistantHomeworkTable\(/);
+  assert.match(app, /chatTable\(item\.table\)/);
+  assert.match(assistant, /table: \{columns: t\.assignmentColumns, rows\}/);
 });
