@@ -86,6 +86,7 @@
     'Unlimited for normal personal use. More than 50 GB in a rolling 24 hours or 500 GB in a rolling 30 days on this Mac slows upload and download combined to about 5 Mbps until usage drops back. The VPN stays connected.': '日常个人使用不限流量。这台 Mac 在滚动的 24 小时内超过 50 GB，或在滚动的 30 天内超过 500 GB 时，上传和下载合计会暂时降到大约 5 Mbps，用量降下来后自动恢复。合理使用不会因此断开 VPN。',
     'Unlimited, with fair use': '不限流量，并有合理使用规则',
     'Usage is unlimited for normal personal use. Over 50 GB in 24 hours or 500 GB in 30 days on this Mac, the tunnel slows to about 5 Mbps and then restores itself. Fair use never disconnects the VPN.': '日常个人使用不限流量。这台 Mac 在 24 小时内超过 50 GB，或在 30 天内超过 500 GB 时，隧道会降到大约 5 Mbps，之后自行恢复。合理使用不会因此断开 VPN。',
+    'Last 24 hours': '最近 24 小时', 'Last 30 days': '最近 30 天',
     // Translator
     'Translate': '翻译', 'Translate from': '源语言', 'Translate to': '目标语言', 'Translating…': '正在翻译…', 'Translation': '译文', 'Original text': '原文', 'Detect language': '自动检测', 'Detected:': '检测到：', 'Swap languages': '交换语言',
     'Enter text to translate…': '输入要翻译的文字…', 'Enter some text to translate.': '请输入要翻译的文字。', 'Your translation appears here.': '译文会显示在这里。', 'Copy translation': '复制译文', 'Translation copied.': '译文已复制。', 'Translation ready.': '翻译完成。',

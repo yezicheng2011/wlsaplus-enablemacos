@@ -61,22 +61,24 @@ struct FairUseLedger: Equatable {
     /// Bytes that may move now. Over the limit this is a shared token bucket for
     /// upload and download together. Under the limit the full request is allowed.
     /// `atomic` waits until the whole request fits, so a UDP datagram is not split.
-    mutating func pace(requested: Int, now: TimeInterval, atomic: Bool = false) -> Int {
+    mutating func pace(requested: Int, now: TimeInterval, atomic: Bool = false, paceNow: TimeInterval? = nil) -> Int {
         guard requested > 0, now.isFinite else { return 0 }
+        let clock = paceNow ?? now
+        guard clock.isFinite else { return 0 }
         let limited = isThrottled(now: now)
         if !limited {
             tokens = Double(Self.bytesPerSecond)
-            pacedAt = now
+            pacedAt = clock
             limiting = false
             return requested
         }
         if !limiting || pacedAt == 0 {
             tokens = Double(Self.bytesPerSecond)
-            pacedAt = now
+            pacedAt = clock
             limiting = true
         }
-        let elapsed = max(0, now - pacedAt)
-        pacedAt = now
+        let elapsed = max(0, clock - pacedAt)
+        pacedAt = clock
         let cap = Double(Self.bytesPerSecond)
         tokens = min(cap, tokens + elapsed * cap)
         if atomic {
@@ -164,6 +166,18 @@ struct FairUseLedger: Equatable {
         return ledger
     }
 
+    /// Add another ledger's minutes into this one. Used when storage opens after
+    /// the helper has already counted traffic in memory.
+    mutating func absorb(_ other: FairUseLedger, now: TimeInterval) {
+        guard now.isFinite else { return }
+        align(to: now)
+        for (minute, bytes) in other.buckets where bytes > 0 && minute >= monthFloor {
+            buckets[minute] = Self.add(buckets[minute] ?? 0, bytes)
+            monthTotal = Self.add(monthTotal, bytes)
+            if minute >= dayFloor { dayTotal = Self.add(dayTotal, bytes) }
+        }
+    }
+
 }
 
 /// Upload queue shared by the helper. UDP leaves only as a whole datagram.
@@ -195,13 +209,13 @@ struct UploadScheduler {
         return false
     }
 
-    mutating func flush(ledger: inout FairUseLedger, now: TimeInterval) -> [Slice] {
+    mutating func flush(ledger: inout FairUseLedger, now: TimeInterval, paceNow: TimeInterval? = nil) -> [Slice] {
         var sent: [Slice] = []
         while !items.isEmpty {
             let index = 0
             var item = items[index]
             let remain = item.data.count - item.offset
-            let allowed = ledger.pace(requested: remain, now: now, atomic: item.udp)
+            let allowed = ledger.pace(requested: remain, now: now, atomic: item.udp, paceNow: paceNow)
             if allowed == 0 { break }
             if item.udp, allowed != remain { break }
             let bytes = item.data.subdata(in: item.offset..<(item.offset + allowed))

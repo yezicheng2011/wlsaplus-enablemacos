@@ -85,6 +85,21 @@ test('release app is signed with the pinned identity, the pkg is not, and update
   assert.match(release, /\/usr\/bin\/xattr -cr "\$stage\/WLSAPlus\.app"/);
 });
 
+test('VPN fair-use usage is forwarded to the interface', () => {
+  const app = read('Resources/app.js');
+  const service = read('Sources/Platform/VPNService.swift');
+  const helper = read('Sources/Platform/VPNHelper.swift');
+  assert.match(app, /function fairUseMeter\(/);
+  assert.match(app, /Last 24 hours/);
+  assert.match(app, /Last 30 days/);
+  assert.match(service, /fairUseDayBytes/);
+  assert.match(service, /fairUseMonthBytes/);
+  assert.match(service, /vpnFairUseDisplay/);
+  assert.match(helper, /ensureFairUseStore\(/);
+  assert.match(helper, /systemUptime/);
+  assert.match(helper, /absorb\(/);
+});
+
 test('homework views render as tables on home, progress, and the assistant', () => {
   const app = read('Resources/app.js');
   const assistant = read('Resources/assistant.js');

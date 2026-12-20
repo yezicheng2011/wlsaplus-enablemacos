@@ -359,17 +359,12 @@ private final class VPNRuntime {
     init(configuration: VPNHelperConfiguration) throws {
         self.configuration = configuration; node = configuration.node
         queue.setSpecific(key: ProxyConnection.queueKey, value: 1)
-        // Ledger lives in root-owned storage. Never follow a user-supplied path or chown it.
-        if let store = try? FairUseDirectory(parent: URL(fileURLWithPath: "/private/var/db/wlsaplus-native"),
-                                             subdirectory: ".root-network", name: "fair-use.json", requireRoot: geteuid() == 0) {
-            fairUseStore = store
-            // read() returns Data?. try? already flattens that to one optional.
-            if let saved = try? store.read(), let loaded = try? FairUseLedger.load(saved) { fairUse = loaded }
-        }
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: 19098)
         parameters.allowLocalEndpointReuse = false
         listener = try NWListener(using: parameters)
+        // Ledger lives in root-owned storage. Never follow a user-supplied path or chown it.
+        ensureFairUseStore()
     }
 
     func start() {
@@ -534,6 +529,7 @@ private final class VPNRuntime {
     private func tick() {
         tickNumber += 1
         if let engine { wlp_tick(engine, Self.monotonicMilliseconds()); flushUploads(); pumpAll() }
+        if fairUseStore == nil { ensureFairUseStore() }
         if tickNumber % 50 == 0 { persistFairUse(force: false) }
         if tickNumber % 10 == 0, !configuration.parent.matchesRunningProcess() { stopForExit(); return }
         if tickNumber % 100 == 0, networkActive, !stopping {
@@ -768,6 +764,9 @@ private final class VPNRuntime {
         value["fairUse"] = ["throttled": throttled,
                             "dayBytes": fairUse.total(window: FairUseLedger.dayWindow, now: now),
                             "monthBytes": fairUse.total(window: FairUseLedger.monthWindow, now: now),
+                            "dayLimit": FairUseLedger.dayBytes,
+                            "monthLimit": FairUseLedger.monthBytes,
+                            "bytesPerSecond": FairUseLedger.bytesPerSecond,
                             "message": throttled ? FairUseLedger.statusLimited : FairUseLedger.statusUnlimited]
         if let failureStage { value["failureStage"] = failureStage }
         if let failureReason { value["failureReason"] = failureReason }
@@ -789,7 +788,25 @@ private final class VPNRuntime {
         if fairUse.isThrottled(now: now) != before { persistFairUse(force: true) }
     }
     private func pace(_ requested: Int, atomic: Bool = false) -> Int {
-        fairUse.pace(requested: requested, now: Date().timeIntervalSince1970, atomic: atomic)
+        // Rolling windows use wall time. Token refill uses uptime so a clock jump
+        // cannot burst past 5 Mbps or stall the tunnel.
+        fairUse.pace(requested: requested, now: Date().timeIntervalSince1970, atomic: atomic,
+                     paceNow: ProcessInfo.processInfo.systemUptime)
+    }
+    private func ensureFairUseStore() {
+        guard fairUseStore == nil else { return }
+        guard let store = try? FairUseDirectory(parent: URL(fileURLWithPath: "/private/var/db/wlsaplus-native"),
+                                                subdirectory: ".root-network", name: "fair-use.json", requireRoot: geteuid() == 0) else { return }
+        fairUseStore = store
+        let now = Date().timeIntervalSince1970
+        if let saved = try? store.read(), let loaded = try? FairUseLedger.load(saved) {
+            if fairUse.total(window: FairUseLedger.monthWindow, now: now) == 0 {
+                fairUse = loaded
+            } else {
+                fairUse.absorb(loaded, now: now)
+                fairUseDirty = true
+            }
+        }
     }
     private func acceptUpload(_ id: UInt64, data: Data, udp: Bool) {
         guard !data.isEmpty, flows[id] != nil else { return }
@@ -803,7 +820,7 @@ private final class VPNRuntime {
         if uploads.requestFin(id: id) { flows[id]?.connection.finishWriting() }
     }
     private func flushUploads() {
-        let slices = uploads.flush(ledger: &fairUse, now: Date().timeIntervalSince1970)
+        let slices = uploads.flush(ledger: &fairUse, now: Date().timeIntervalSince1970, paceNow: ProcessInfo.processInfo.systemUptime)
         for slice in slices {
             guard flows[slice.id] != nil else { continue }
             flows[slice.id]?.connection.send(slice.bytes)
@@ -817,6 +834,7 @@ private final class VPNRuntime {
         tunReadSuspended = paused
     }
     private func persistFairUse(force: Bool) {
+        if fairUseStore == nil { ensureFairUseStore() }
         guard fairUseDirty || force, let store = fairUseStore else { return }
         do {
             try store.write(try fairUse.encoded())
