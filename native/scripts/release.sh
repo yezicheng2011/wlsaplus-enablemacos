@@ -21,6 +21,7 @@ for pair in arm64:arm64 x64:x86_64; do
   COPYFILE_DISABLE=1 /usr/bin/ditto --norsrc --noextattr --noqtn "$app" "$stage/WLSAPlus.app"
   xcrun lipo "$stage/WLSAPlus.app/Contents/MacOS/WLSAPlus" -thin "$arch" -output "$stage/WLSAPlus.app/Contents/MacOS/WLSAPlus"
   /usr/bin/codesign --force --deep --sign "$WLSAPLUS_SIGN_IDENTITY" --timestamp=none "$stage/WLSAPlus.app"
+  /usr/bin/xattr -cr "$stage/WLSAPlus.app" 2>/dev/null || true
   /usr/bin/codesign --verify --deep --strict "$stage/WLSAPlus.app"
   echo "arch $name codesign verify --deep --strict: OK"
   if command -v spctl >/dev/null 2>&1; then
@@ -42,6 +43,7 @@ rm -rf .build/dmg
 mkdir -p .build/dmg
 # Preserve signature into the DMG staging copy (no post-copy Content edits).
 COPYFILE_DISABLE=1 /usr/bin/ditto --norsrc --noextattr --noqtn "$app" .build/dmg/WLSAPlus.app
+/usr/bin/xattr -cr .build/dmg/WLSAPlus.app 2>/dev/null || true
 /usr/bin/codesign --verify --deep --strict .build/dmg/WLSAPlus.app
 ln -sfn /Applications .build/dmg/Applications
 /usr/bin/hdiutil create -volname WLSAPlus -srcfolder .build/dmg -ov -format UDZO "release-assets/WLSAPlus-$WLSAPLUS_VERSION-macOS-universal.dmg"

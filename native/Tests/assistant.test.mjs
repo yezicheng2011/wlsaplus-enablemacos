@@ -134,11 +134,19 @@ test('prompts stay bounded and match the question language', () => {
 });
 
 test('assignments and attendance stay reachable by asking', () => {
-  const due = expectText('What assignments are due?', '2 assignments', 'Essay draft', 'Problem set 4', '11/13');
-  assert.ok(due.text.indexOf('Essay draft') < due.text.indexOf('Problem set 4'), 'soonest first');
-  assert.ok(!due.text.includes('Quiz 2'), 'past work is left out when something is upcoming');
-  expectText('物理有哪些作业要交？', '1 项作业', 'Problem set 4', '11月14日');
-  assert.ok(!ask('物理有哪些作业要交？').text.includes('Essay draft'));
+  const due = expectText('What assignments are due?', '2 assignments');
+  assert.deepEqual(due.table.columns, ['Assignment', 'Course', 'Due', 'Score']);
+  assert.deepEqual(due.table.rows.map(row => row[0]), ['Essay draft', 'Problem set 4']);
+  assert.equal(due.table.rows[0][1], 'English Literature');
+  assert.ok(due.table.rows[0][2].includes('11/13'));
+  assert.ok(!due.table.rows.some(row => row[0] === 'Quiz 2'), 'past work is left out when something is upcoming');
+  const physics = ask('物理有哪些作业要交？');
+  assert.ok(physics.text.includes('1 项作业'));
+  assert.deepEqual(physics.table.columns, ['作业', '课程', '截止', '分数']);
+  assert.equal(physics.table.rows.length, 1);
+  assert.equal(physics.table.rows[0][0], 'Problem set 4');
+  assert.ok(physics.table.rows[0][2].includes('11月14日'));
+  assert.ok(!physics.table.rows.some(row => row[0] === 'Essay draft'));
   expectText('看看我的考勤', '最近 2 条考勤记录', 'Chinese History: Absent', 'AP Physics C: Tardy');
   expectText('Was I late to physics?', 'AP Physics C: Tardy');
   assert.ok(ask('What assignments are due?').facts.length === 2);

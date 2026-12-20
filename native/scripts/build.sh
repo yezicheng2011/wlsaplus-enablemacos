@@ -93,6 +93,12 @@ identity="${WLSAPLUS_SIGN_IDENTITY:--}"
 /usr/bin/codesign --force --deep --sign "$identity" --timestamp=none "$app"
 /usr/bin/codesign --verify --deep --strict "$app"
 echo "codesign verify --deep --strict: OK (identity=${identity})"
+# Quarantine and Finder metadata on a copied bundle are a common cause of the
+# "WLSAPlus is damaged and can't be opened" dialog. Strip them after the seal
+# is in place; codesign stores the signature in the Mach-O and _CodeSignature,
+# not in those attributes. Re-verify so a packaging mistake cannot ship.
+/usr/bin/xattr -cr "$app" 2>/dev/null || true
+/usr/bin/codesign --verify --deep --strict "$app"
 if command -v spctl >/dev/null 2>&1; then
   set +e
   spctl_out="$(/usr/sbin/spctl -a -vv --type execute "$app" 2>&1)"
@@ -126,6 +132,7 @@ pkg_root="$pkg_stage/root"
 pkg_plist="$pkg_stage/component.plist"
 mkdir -p "$pkg_root"
 COPYFILE_DISABLE=1 /usr/bin/ditto --norsrc --noextattr --noqtn "$app" "$pkg_root/WLSAPlus.app"
+/usr/bin/xattr -cr "$pkg_root/WLSAPlus.app" 2>/dev/null || true
 /usr/bin/codesign --verify --deep --strict "$pkg_root/WLSAPlus.app"
 /usr/bin/pkgbuild --analyze --root "$pkg_root" "$pkg_plist"
 /usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$pkg_plist"

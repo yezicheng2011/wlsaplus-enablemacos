@@ -138,6 +138,7 @@
       lowest: (name, value) => `Your lowest grade is in ${name}: ${value}.`, highest: (name, value) => `Your highest grade is in ${name}: ${value}.`,
       allGrades: 'Your grades:', noGrades: 'No grades have been posted yet.',
       assignments: count => `Here ${count === 1 ? 'is 1 assignment' : `are ${count} assignments`}:`, noAssignments: 'No assignments were found in your synced data.', due: date => `due ${date}`, noDue: 'no due date',
+      assignmentColumns: ['Assignment', 'Course', 'Due', 'Score'], untitledAssignment: 'Untitled assignment', courseMissing: 'Course not provided', notGraded: 'Not graded',
       attendance: count => `Your ${count === 1 ? 'latest attendance record' : `latest ${count} attendance records`}:`, noAttendance: 'No attendance records were found in your synced data.',
       labels: {course: 'Course', grade: 'Grade', room: 'Room', teacher: 'Teacher', time: 'Time', day: 'Day'},
     },
@@ -160,6 +161,7 @@
       lowest: (name, value) => `成绩最低的是 ${name}：${value}。`, highest: (name, value) => `成绩最高的是 ${name}：${value}。`,
       allGrades: '你的成绩：', noGrades: '还没有公布任何成绩。',
       assignments: count => `找到 ${count} 项作业：`, noAssignments: '在已同步的数据里没有找到作业。', due: date => `${date} 截止`, noDue: '无截止日期',
+      assignmentColumns: ['作业', '课程', '截止', '分数'], untitledAssignment: '未命名作业', courseMissing: '未提供课程', notGraded: '未评分',
       attendance: count => `最近 ${count} 条考勤记录：`, noAttendance: '在已同步的数据里没有找到考勤记录。',
       labels: {course: '课程', grade: '成绩', room: '教室', teacher: '老师', time: '时间', day: '日期'},
     },
@@ -192,11 +194,13 @@
       const all = (Array.isArray(snapshot?.assignments) ? snapshot.assignments : []).filter(item => !matched.length || matched.some(course => belongs(item, course)));
       const dated = item => { const date = tools.parseDate ? tools.parseDate(item.due) : null; return date ? date.getTime() : null; };
       const upcoming = all.filter(item => dated(item) != null && dated(item) >= today).sort((a, b) => dated(a) - dated(b));
-      const chosen = (upcoming.length ? upcoming : all.slice().sort((a, b) => (dated(b) || 0) - (dated(a) || 0))).slice(0, 8);
+      const chosen = (upcoming.length ? upcoming : all.slice().sort((a, b) => (dated(b) || 0) - (dated(a) || 0)));
       if (!chosen.length) return {...result, text: t.noAssignments};
-      const describe = item => [item.course, shortDate(item.due) ? t.due(shortDate(item.due)) : t.noDue, tools.scoreText && item.score != null && item.score !== '' ? tools.scoreText(item) : ''].filter(Boolean).join(' · ');
-      chosen.forEach(item => { result.facts.push({label: String(item.title || ''), value: describe(item)}); });
-      return {...result, courses: [], text: `${t.assignments(chosen.length)}\n${chosen.map(item => `${item.title || ''} — ${describe(item)}`).join('\n')}`};
+      const scoreOf = item => tools.scoreText && item.score != null && item.score !== '' ? tools.scoreText(item) : t.notGraded;
+      const dueOf = item => shortDate(item.due) ? t.due(shortDate(item.due)) : t.noDue;
+      const rows = chosen.map(item => [String(item.title || t.untitledAssignment), String(item.course || t.courseMissing), dueOf(item), scoreOf(item)]);
+      chosen.forEach((item, index) => { result.facts.push({label: rows[index][0], value: rows[index].slice(1).filter(Boolean).join(' · ')}); });
+      return {...result, courses: [], text: t.assignments(chosen.length), table: {columns: t.assignmentColumns, rows}};
     }
     if (intents.includes('attendance')) {
       const records = (Array.isArray(snapshot?.attendance) ? snapshot.attendance : []).filter(item => !matched.length || matched.some(course => belongs(item, course)))

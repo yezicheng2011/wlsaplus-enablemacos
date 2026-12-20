@@ -24,15 +24,20 @@ import Darwin
     private let sessionURL: URL
     private(set) var status: [String: Any] = ["state": "disconnected", "connected": false, "canDisconnect": false]
     var onChange: (([String: Any]) -> Void)?
+    /// Last reported usage for the interface. The helper ledger remains the throttle source.
+    private var fairUseDisplay: [String: Any] = [:]
 
     init(store: LocalState) {
         self.store = store
         sessionURL = store.file.deletingLastPathComponent().appendingPathComponent("vpn-runtime/session.json")
+        loadFairUseDisplay()
+        mergeFairUseDisplay(into: &status)
         // This private file allows a restarted app to stop/recover its previous
         // helper. It is never part of the state returned to JavaScript.
         if let saved = try? VPNHelperConfiguration.readPrivate(sessionURL, privileged: false) {
             configuration = saved
             status = ["state": "recovering", "connected": false, "canDisconnect": true, "message": "Recovering the previous VPN session."]
+            mergeFairUseDisplay(into: &status)
             Task { [weak self] in
                 guard let self else { return }
                 do { _ = try await self.disconnect() }
@@ -355,17 +360,47 @@ import Darwin
     private func publish(_ next: [String: Any]) {
         var value = next
         value["canDisconnect"] = configuration != nil || next["cleanupRequired"] as? Bool == true
+        mergeFairUseDisplay(into: &value)
         status = value; onChange?(value)
     }
     private func publicStatus(_ helper: [String: Any], node: ProxyNode) -> [String: Any] {
         var value: [String: Any] = ["state": "connected", "connected": true, "nodeId": node.id, "nodeName": node.name,
                                   "connectedAt": helper["connectedAt"] ?? ISO8601DateFormatter().string(from: Date())]
         for key in ["interface", "latency"] { if let item = helper[key] { value[key] = item } }
-        if let fair = helper["fairUse"] as? [String: Any] {
-            value["fairUseThrottled"] = fair["throttled"] as? Bool ?? false
-            if let message = fair["message"] as? String { value["fairUseMessage"] = message }
-        }
+        applyFairUse(helper, into: &value)
         return value
+    }
+    private func applyFairUse(_ helper: [String: Any], into value: inout [String: Any]) {
+        guard let fair = helper["fairUse"] as? [String: Any] else { return }
+        value["fairUseThrottled"] = fair["throttled"] as? Bool ?? false
+        if let message = fair["message"] as? String { value["fairUseMessage"] = message }
+        let previous = fairUseDisplay
+        if let day = Self.fairUseCount(fair["dayBytes"]) { value["fairUseDayBytes"] = day; fairUseDisplay["fairUseDayBytes"] = day }
+        if let month = Self.fairUseCount(fair["monthBytes"]) { value["fairUseMonthBytes"] = month; fairUseDisplay["fairUseMonthBytes"] = month }
+        if let dayLimit = Self.fairUseCount(fair["dayLimit"]) { value["fairUseDayLimit"] = dayLimit; fairUseDisplay["fairUseDayLimit"] = dayLimit }
+        if let monthLimit = Self.fairUseCount(fair["monthLimit"]) { value["fairUseMonthLimit"] = monthLimit; fairUseDisplay["fairUseMonthLimit"] = monthLimit }
+        if !Self.sameFairUseDisplay(previous, fairUseDisplay) { try? store.set("vpnFairUseDisplay", fairUseDisplay) }
+    }
+    private static func sameFairUseDisplay(_ lhs: [String: Any], _ rhs: [String: Any]) -> Bool {
+        for key in ["fairUseDayBytes", "fairUseMonthBytes", "fairUseDayLimit", "fairUseMonthLimit"] {
+            if fairUseCount(lhs[key]) != fairUseCount(rhs[key]) { return false }
+        }
+        return true
+    }
+    private func loadFairUseDisplay() {
+        guard let cached = store.value["vpnFairUseDisplay"] as? [String: Any] else { return }
+        for key in ["fairUseDayBytes", "fairUseMonthBytes", "fairUseDayLimit", "fairUseMonthLimit"] {
+            if let count = Self.fairUseCount(cached[key]) { fairUseDisplay[key] = count }
+        }
+    }
+    private func mergeFairUseDisplay(into value: inout [String: Any]) {
+        for (key, item) in fairUseDisplay where value[key] == nil { value[key] = item }
+    }
+    private static func fairUseCount(_ value: Any?) -> Int64? {
+        if let number = value as? NSNumber { return number.int64Value }
+        if let number = value as? Int64 { return number }
+        if let number = value as? Int { return Int64(number) }
+        return nil
     }
     private func control(_ method: String, _ path: String, config: VPNHelperConfiguration) async throws -> [String: Any] {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:19098\(path)")!)
@@ -420,9 +455,8 @@ import Darwin
                         return
                     }
                     var next = self.status
-                    if let fair = value["fairUse"] as? [String: Any] {
-                        next["fairUseThrottled"] = fair["throttled"] as? Bool ?? false
-                        if let message = fair["message"] as? String { next["fairUseMessage"] = message }
+                    if value["fairUse"] is [String: Any] {
+                        self.applyFairUse(value, into: &next)
                         self.publish(next)
                     }
                 } catch {
